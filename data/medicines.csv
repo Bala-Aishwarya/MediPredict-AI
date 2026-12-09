@@ -1,0 +1,13 @@
+medicine_id,medicine_name,category,criticality,unit,lead_time_days,base_daily_demand,unit_cost_usd,data_source
+MED-01,Insulin,Endocrinology,Life-Saving,vials,6,18.0,12.5,Synthetic Sample Data
+MED-02,Epinephrine,Emergency Care,Life-Saving,ampoules,5,11.0,4.8,Synthetic Sample Data
+MED-03,Oxytocin,Maternal Care,Life-Saving,ampoules,7,14.0,3.2,Synthetic Sample Data
+MED-04,Ceftriaxone,Antibiotic,Life-Saving,vials,6,22.0,5.4,Synthetic Sample Data
+MED-05,Ringer's Lactate IV,IV Fluids,Life-Saving,bags,4,38.0,2.1,Synthetic Sample Data
+MED-06,Amoxicillin,Antibiotic,Essential,packs,5,42.0,1.85,Synthetic Sample Data
+MED-07,Oral Rehydration Salts,Gastrointestinal,Essential,sachets,3,55.0,0.45,Synthetic Sample Data
+MED-08,Azithromycin,Antibiotic,Essential,packs,6,26.0,2.95,Synthetic Sample Data
+MED-09,Salbutamol Inhaler,Respiratory,Essential,inhalers,5,16.0,3.6,Synthetic Sample Data
+MED-10,Metformin,Chronic Care,Essential,strips,4,34.0,1.2,Synthetic Sample Data
+MED-11,Paracetamol,Analgesic,Supportive,strips,3,68.0,0.65,Synthetic Sample Data
+MED-12,Zinc Sulfate,Pediatric Supplement,Supportive,strips,4,24.0,0.8,Synthetic Sample Data

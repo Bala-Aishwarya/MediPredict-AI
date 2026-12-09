@@ -1,0 +1,7 @@
+hospital_id,hospital_name,tier,region,latitude,longitude,bed_capacity,demand_multiplier,data_source
+HOSP-01,Central District Hospital,District Hub,Central Zone,12.9716,77.5946,350,1.65,Synthetic Sample Data
+HOSP-02,North Urban Clinic,Urban Clinic,North Zone,13.0827,77.5877,120,1.05,Synthetic Sample Data
+HOSP-03,East Rural PHC,Rural PHC,East Zone,12.9698,77.75,45,0.65,Synthetic Sample Data
+HOSP-04,South Trauma & Maternity Center,Specialty Hospital,South Zone,12.8452,77.6602,210,1.35,Synthetic Sample Data
+HOSP-05,West Community Hospital,Community Hospital,West Zone,12.9982,77.482,150,1.15,Synthetic Sample Data
+HOSP-06,Valley Health Post,Rural PHC,North-East Zone,13.151,77.705,35,0.55,Synthetic Sample Data
