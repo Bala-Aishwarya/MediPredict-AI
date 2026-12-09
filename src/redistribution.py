@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from src.config import (
@@ -98,6 +99,7 @@ def generate_redistribution_suggestions(enriched_df: pd.DataFrame) -> pd.DataFra
                 d_daily = max(0.5, float(d_row["predicted_daily_demand"]))
 
                 donor_post_days = round((float(d_row["current_stock"]) - qty) / d_daily, 1)
+                donor_safety_floor_units = int(math.ceil(d_daily * DONOR_MIN_SAFE_DAYS))
                 recipient_days_gained = round(qty / r_daily, 1)
                 transit_hours = round(max(0.3, dist_km / AVG_TRANSIT_SPEED_KMH), 1)
 
@@ -112,6 +114,7 @@ def generate_redistribution_suggestions(enriched_df: pd.DataFrame) -> pd.DataFra
                         "from_lat": float(d_row["latitude"]),
                         "from_lon": float(d_row["longitude"]),
                         "donor_current_stock": int(d_row["current_stock"]),
+                        "donor_safety_floor_units": donor_safety_floor_units,
                         "donor_post_transfer_days": donor_post_days,
                         "to_hospital_id": r_hosp_id,
                         "to_hospital_name": r_row["hospital_name"],
@@ -125,6 +128,7 @@ def generate_redistribution_suggestions(enriched_df: pd.DataFrame) -> pd.DataFra
                         "distance_km": dist_km,
                         "est_transit_hours": transit_hours,
                         "priority_score": float(r_row["priority_score"]),
+                        "shortage_urgency": f"{r_row['status']} ({r_row['criticality']})",
                     }
                 )
 
@@ -146,6 +150,7 @@ def generate_redistribution_suggestions(enriched_df: pd.DataFrame) -> pd.DataFra
                 "from_lat",
                 "from_lon",
                 "donor_current_stock",
+                "donor_safety_floor_units",
                 "donor_post_transfer_days",
                 "to_hospital_id",
                 "to_hospital_name",
@@ -159,6 +164,7 @@ def generate_redistribution_suggestions(enriched_df: pd.DataFrame) -> pd.DataFra
                 "distance_km",
                 "est_transit_hours",
                 "priority_score",
+                "shortage_urgency",
             ]
         )
 
@@ -175,12 +181,23 @@ def execute_redistribution_transfer(
     quantity: int,
     distance_km: float,
     notes: str = "",
+    donor_min_safe_units: Optional[int] = None,
 ) -> Tuple[str, str]:
     """Validate and atomically execute an inter-hospital medicine transfer."""
     if from_hospital_id == to_hospital_id:
         raise ValueError("Source and destination hospitals must be different.")
-    if not isinstance(quantity, int) or quantity <= 0:
+    if isinstance(quantity, bool) or not isinstance(quantity, (int, np.integer)) or int(quantity) <= 0:
         raise ValueError("Transfer quantity must be a positive integer.")
+    clean_qty = int(quantity)
+
+    try:
+        clean_dist = float(distance_km)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Distance must be a valid non-negative number.") from exc
+    if not math.isfinite(clean_dist) or clean_dist < 0:
+        raise ValueError("Distance must be a valid non-negative number.")
+
+    clean_notes = "".join(ch for ch in (notes or "").strip() if ch.isprintable())[:200]
 
     inventory_df = pd.read_csv(INVENTORY_CSV)
     donor_mask = (inventory_df["hospital_id"] == from_hospital_id) & (
@@ -194,20 +211,30 @@ def execute_redistribution_transfer(
         raise ValueError("Donor or recipient inventory record was not found.")
 
     donor_stock = int(inventory_df.loc[donor_mask, "current_stock"].iloc[0])
+    donor_reorder_level = int(inventory_df.loc[donor_mask, "reorder_level"].iloc[0])
     recip_stock = int(inventory_df.loc[recip_mask, "current_stock"].iloc[0])
 
-    if quantity > donor_stock:
+    if clean_qty > donor_stock:
         raise ValueError(
             f"Transfer blocked: {from_hospital_id} only has {donor_stock} units available."
         )
-    if donor_stock - quantity <= 0:
+    if donor_stock - clean_qty <= 0:
         raise ValueError(
             "Transfer blocked: donor facility cannot be depleted to zero stock."
         )
+    required_donor_floor = max(
+        donor_reorder_level,
+        int(donor_min_safe_units) if donor_min_safe_units is not None else 0,
+    )
+    if donor_stock - clean_qty < required_donor_floor:
+        raise ValueError(
+            f"Transfer blocked: donor {from_hospital_id} would drop to "
+            f"{donor_stock - clean_qty} units, below its safety floor of {required_donor_floor} units."
+        )
 
     today_str = datetime.now().date().isoformat()
-    inventory_df.loc[donor_mask, "current_stock"] = donor_stock - quantity
-    inventory_df.loc[recip_mask, "current_stock"] = recip_stock + quantity
+    inventory_df.loc[donor_mask, "current_stock"] = donor_stock - clean_qty
+    inventory_df.loc[recip_mask, "current_stock"] = recip_stock + clean_qty
     inventory_df.loc[donor_mask | recip_mask, "last_updated"] = today_str
     inventory_df.loc[donor_mask | recip_mask, "data_source"] = DATA_SOURCE_LABELS["actual"]
     inventory_df.to_csv(INVENTORY_CSV, index=False)
@@ -238,10 +265,10 @@ def execute_redistribution_transfer(
                 "from_hospital_id": from_hospital_id,
                 "to_hospital_id": to_hospital_id,
                 "medicine_id": medicine_id,
-                "quantity": int(quantity),
-                "distance_km": float(distance_km),
+                "quantity": clean_qty,
+                "distance_km": round(clean_dist, 1),
                 "status": "Approved & Dispatched",
-                "notes": notes or "AI-recommended critical bridge transfer",
+                "notes": clean_notes or "AI-recommended critical bridge transfer",
             }
         ]
     )
@@ -249,7 +276,7 @@ def execute_redistribution_transfer(
     transfers_df.to_csv(TRANSFERS_CSV, index=False)
 
     return transfer_id, (
-        f"Transfer {transfer_id} completed: {quantity} units moved from "
-        f"{from_hospital_id} ({donor_stock} -> {donor_stock - quantity}) to "
-        f"{to_hospital_id} ({recip_stock} -> {recip_stock + quantity})."
+        f"Transfer {transfer_id} completed: {clean_qty} units moved from "
+        f"{from_hospital_id} ({donor_stock} -> {donor_stock - clean_qty}) to "
+        f"{to_hospital_id} ({recip_stock} -> {recip_stock + clean_qty})."
     )

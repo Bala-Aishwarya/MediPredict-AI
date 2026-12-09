@@ -12,8 +12,10 @@ import streamlit as st
 from src.ml_pipeline import get_pair_forecast_series, train_and_evaluate_model
 from views.ui_helpers import (
     criticality_badge_html,
+    esc,
     render_data_transparency_notice,
     render_kpi_card,
+    render_page_header,
     status_badge_html,
 )
 
@@ -29,13 +31,18 @@ def render_predictions_view(
     extra_lead_time_days: int,
 ) -> None:
     """Render ML evaluation metrics, explainable stockout forecasts, and interactive depletion plots."""
+    render_page_header(
+        "ML Stockout Forecasts & Explainable AI",
+        "Inspect 14-day Random Forest demand projections, baseline benchmark metrics, and stockout risk drivers.",
+    )
     render_data_transparency_notice()
 
     st.markdown("### Model Evaluation vs. Baseline Forecast")
     st.caption(
-        f"Evaluated on a held-out {artifact['test_split_days']}-day test window "
+        f"Evaluated on a held-out {artifact['test_split_days']}-day synthetic test window "
         f"({artifact['test_rows']:,} test records, trained on {artifact['train_rows']:,} records of "
-        f"{artifact['training_data_source']})."
+        f"{artifact['training_data_source']}). Test MAE is reported strictly as an approximate daily "
+        "error indicator on synthetic data—not a statistical confidence interval or real-world clinical validation."
     )
 
     ml_m = artifact["ml_metrics"]
@@ -70,6 +77,8 @@ def render_predictions_view(
         if st.button("Retrain ML Model Now", width="stretch"):
             with st.spinner("Retraining Random Forest on latest history..."):
                 train_and_evaluate_model(consumption_df, hospitals_df, medicines_df, save_artifact=True)
+            st.cache_resource.clear()
+            st.cache_data.clear()
             st.success("Model retrained and saved.")
             st.rerun()
         st.markdown("</div>", unsafe_allow_html=True)
@@ -95,26 +104,33 @@ def render_predictions_view(
     with sel2:
         chosen_med = st.selectbox("Select Medicine", med_names, index=default_m_idx, key="pred_med")
 
-    pair_row = enriched_df[
+    pair_matches = enriched_df[
         (enriched_df["hospital_name"] == chosen_hosp)
         & (enriched_df["medicine_name"] == chosen_med)
-    ].iloc[0]
+    ]
+    if pair_matches.empty:
+        st.warning("No matching inventory record found for the selected hospital and medicine.")
+        return
+    pair_row = pair_matches.iloc[0]
 
     st.markdown(
         f"""
         <div class="mp-explain-box">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <span style="font-size:1.05rem; font-weight:700; color:#0F172A;">
-                    {pair_row['medicine_name']} at {pair_row['hospital_name']}
+                    {esc(pair_row['medicine_name'])} at {esc(pair_row['hospital_name'])}
                 </span>
                 <div>{criticality_badge_html(pair_row['criticality'])} {status_badge_html(pair_row['status'])}</div>
             </div>
-            <p style="margin:0.5rem 0 0.35rem 0; color:#1E293B;"><strong>Why this forecast:</strong> {pair_row['explanation']}</p>
+            <p style="margin:0.5rem 0 0.35rem 0; color:#1E293B;"><strong>Why this forecast:</strong> {esc(pair_row['explanation'])}</p>
             <div style="font-size:0.85rem; color:#475467;">
-                <strong>Current Stock:</strong> {pair_row['current_stock']} {pair_row['unit']} ({pair_row['inventory_data_source']}) &nbsp;|&nbsp;
-                <strong>ML 14-Day Demand:</strong> {pair_row['predicted_14d_demand']} {pair_row['unit']} ({pair_row['forecast_data_source']}) &nbsp;|&nbsp;
-                <strong>Predicted Stockout Date:</strong> {pair_row['predicted_stockout_date']} &nbsp;|&nbsp;
-                <strong>Recommended Reorder:</strong> {pair_row['recommended_reorder_qty']} {pair_row['unit']}
+                <strong>Risk Drivers:</strong> {esc(pair_row['risk_drivers_summary'])} &nbsp;|&nbsp;
+                <strong>Current Stock:</strong> {esc(pair_row['current_stock'])} {esc(pair_row['unit'])} ({esc(pair_row['inventory_data_source'])}) &nbsp;|&nbsp;
+                <strong>Dynamic ROP:</strong> {esc(pair_row['reorder_point_units'])} {esc(pair_row['unit'])} (Safety Stock: {esc(pair_row['safety_stock_units'])}) &nbsp;|&nbsp;
+                <strong>Lead-Time Demand:</strong> {esc(pair_row['lead_time_demand'])} {esc(pair_row['unit'])} over {esc(pair_row['lead_time_days'])}d &nbsp;|&nbsp;
+                <strong>Approx. Daily Error (MAE):</strong> ±{esc(pair_row['approx_daily_error_mae'])} {esc(pair_row['unit'])}/day &nbsp;|&nbsp;
+                <strong>Predicted Stockout Date:</strong> {esc(pair_row['predicted_stockout_date'])} &nbsp;|&nbsp;
+                <strong>Recommended Order Qty:</strong> {esc(pair_row['recommended_reorder_qty'])} {esc(pair_row['unit'])}
             </div>
         </div>
         """,
@@ -142,7 +158,8 @@ def render_predictions_view(
                 y=hist_df["units_consumed"],
                 mode="lines+markers",
                 name="Historical Usage (30d)",
-                line=dict(color="#334155", width=2),
+                line=dict(color="#1E293B", width=2),
+                marker=dict(symbol="circle", size=6),
             )
         )
         fig_demand.add_trace(
@@ -151,25 +168,28 @@ def render_predictions_view(
                 y=fc_df["ml_predicted_demand"],
                 mode="lines+markers",
                 name="ML Forecast (14d)",
-                line=dict(color="#0284C7", width=3),
+                line=dict(color="#0369A1", width=3),
+                marker=dict(symbol="diamond", size=7),
             )
         )
         fig_demand.add_trace(
             go.Scatter(
                 x=fc_df["date"],
                 y=fc_df["baseline_predicted_demand"],
-                mode="lines",
+                mode="lines+markers",
                 name="Baseline (7d Avg)",
-                line=dict(color="#94A3B8", width=2, dash="dot"),
+                line=dict(color="#64748B", width=2, dash="dash"),
+                marker=dict(symbol="x", size=6),
             )
         )
         fig_demand.update_layout(
             title="Daily Demand: History vs. 14-Day ML Forecast",
             xaxis_title="Date",
-            yaxis_title=f"Units ({pair_row['unit']}/day)",
-            height=340,
-            margin=dict(l=10, r=10, t=40, b=10),
+            yaxis_title=f"Daily Units ({pair_row['unit']}/day)",
+            height=350,
+            margin=dict(l=10, r=10, t=45, b=10),
             legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+            font=dict(size=12),
         )
         st.plotly_chart(fig_demand, width="stretch")
 
@@ -182,21 +202,31 @@ def render_predictions_view(
                 mode="lines+markers",
                 fill="tozeroy",
                 name="Projected Remaining Stock",
-                line=dict(color="#D92D20" if pair_row["will_stockout_14d"] else "#12B76A", width=3),
+                line=dict(color="#B42318" if pair_row["will_stockout_14d"] else "#067647", width=3),
+                marker=dict(symbol="circle", size=6),
             )
         )
         fig_depletion.add_hline(
-            y=pair_row["reorder_level"],
+            y=pair_row["reorder_point_units"],
             line_dash="dash",
-            line_color="#F79009",
-            annotation_text=f"Reorder Level ({pair_row['reorder_level']})",
+            line_color="#B54708",
+            annotation_text=f"Dynamic ROP ({pair_row['reorder_point_units']})",
+            annotation_position="top right",
+        )
+        fig_depletion.add_hline(
+            y=pair_row["safety_stock_units"],
+            line_dash="dot",
+            line_color="#B42318",
+            annotation_text=f"Safety Stock ({pair_row['safety_stock_units']})",
+            annotation_position="bottom right",
         )
         fig_depletion.update_layout(
             title="14-Day Projected Stock Depletion Curve",
             xaxis_title="Date",
             yaxis_title=f"Remaining Stock ({pair_row['unit']})",
-            height=340,
-            margin=dict(l=10, r=10, t=40, b=10),
+            height=350,
+            margin=dict(l=10, r=10, t=45, b=10),
+            font=dict(size=12),
         )
         st.plotly_chart(fig_depletion, width="stretch")
 

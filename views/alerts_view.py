@@ -7,13 +7,19 @@ import streamlit as st
 
 from views.ui_helpers import (
     criticality_badge_html,
+    esc,
     render_data_transparency_notice,
+    render_page_header,
     status_badge_html,
 )
 
 
 def render_alerts_view(enriched_df: pd.DataFrame, selected_hospital: str) -> None:
     """Render prioritized low-stock alerts and downloadable reorder recommendations."""
+    render_page_header(
+        "Critical Medicine Alerts & Reorder Plan",
+        f"Prioritized stockout triage weighted by clinical criticality ({selected_hospital}).",
+    )
     render_data_transparency_notice()
 
     view_df = (
@@ -58,8 +64,8 @@ def render_alerts_view(enriched_df: pd.DataFrame, selected_hospital: str) -> Non
             <div class="mp-explain-box">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                     <div>
-                        <strong style="font-size:1.02rem; color:#0F172A;">{row['medicine_name']}</strong>
-                        <span style="color:#475467;"> — {row['hospital_name']} ({row['tier']})</span>
+                        <strong style="font-size:1.02rem; color:#0F172A;">{esc(row['medicine_name'])}</strong>
+                        <span style="color:#475467;"> — {esc(row['hospital_name'])} ({esc(row['tier'])})</span>
                     </div>
                     <div>
                         {criticality_badge_html(row['criticality'])}
@@ -67,17 +73,19 @@ def render_alerts_view(enriched_df: pd.DataFrame, selected_hospital: str) -> Non
                     </div>
                 </div>
                 <div style="font-size:0.86rem; color:#1E293B; margin-top:0.4rem;">
-                    <strong>Current Stock:</strong> {row['current_stock']} {row['unit']} &nbsp;|&nbsp;
-                    <strong>Est. Days Remaining:</strong> {row['estimated_days_remaining']} d &nbsp;|&nbsp;
-                    <strong>Predicted Stockout:</strong> {row['predicted_stockout_date']} &nbsp;|&nbsp;
-                    <strong>Lead Time:</strong> {row['lead_time_days']} d &nbsp;|&nbsp;
-                    <strong>Recommended Reorder:</strong> <span style="color:#0F4C81; font-weight:700;">{row['recommended_reorder_qty']} {row['unit']}</span>
+                    <strong>Current Stock:</strong> {esc(row['current_stock'])} {esc(row['unit'])} &nbsp;|&nbsp;
+                    <strong>Dynamic ROP:</strong> {esc(row['reorder_point_units'])} {esc(row['unit'])} (Safety Stock: {esc(row['safety_stock_units'])}) &nbsp;|&nbsp;
+                    <strong>Lead-Time Demand:</strong> {esc(row['lead_time_demand'])} {esc(row['unit'])} ({esc(row['lead_time_days'])} d) &nbsp;|&nbsp;
+                    <strong>Est. Days Remaining:</strong> {esc(row['estimated_days_remaining'])} d &nbsp;|&nbsp;
+                    <strong>Predicted Stockout:</strong> {esc(row['predicted_stockout_date'])} &nbsp;|&nbsp;
+                    <strong>Recommended Order Qty:</strong> <span style="color:#0F4C81; font-weight:700;">{esc(row['recommended_reorder_qty'])} {esc(row['unit'])}</span>
                 </div>
                 <div style="font-size:0.83rem; color:#475467; margin-top:0.3rem;">
-                    <strong>AI Reasoning:</strong> {row['explanation']}
+                    <strong>Risk Drivers:</strong> {esc(row['risk_drivers_summary'])}<br/>
+                    <strong>AI Reasoning:</strong> {esc(row['explanation'])}
                 </div>
                 <div style="font-size:0.82rem; color:#0E7490; font-weight:600; margin-top:0.25rem;">
-                    Action: {row['recommended_action']}
+                    Action: {esc(row['recommended_action'])}
                 </div>
             </div>
             """,
@@ -96,6 +104,9 @@ def render_alerts_view(enriched_df: pd.DataFrame, selected_hospital: str) -> Non
             "current_stock",
             "predicted_daily_demand",
             "lead_time_days",
+            "lead_time_demand",
+            "safety_stock_units",
+            "reorder_point_units",
             "estimated_days_remaining",
             "predicted_stockout_date",
             "recommended_reorder_qty",
@@ -112,6 +123,9 @@ def render_alerts_view(enriched_df: pd.DataFrame, selected_hospital: str) -> Non
             "current_stock": "Current Stock",
             "predicted_daily_demand": "ML Daily Demand",
             "lead_time_days": "Lead Time (d)",
+            "lead_time_demand": "Lead-Time Demand",
+            "safety_stock_units": "Safety Stock",
+            "reorder_point_units": "Reorder Point (ROP)",
             "estimated_days_remaining": "Days Remaining",
             "predicted_stockout_date": "Predicted Stockout",
             "recommended_reorder_qty": "Recommended Reorder Qty",

@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from src.inventory_service import set_inventory_stock, update_inventory_stock
-from views.ui_helpers import render_data_transparency_notice
+from views.ui_helpers import render_data_transparency_notice, render_page_header
 
 
 def render_inventory_view(
@@ -18,6 +18,10 @@ def render_inventory_view(
     selected_hospital: str,
 ) -> None:
     """Render inventory CRUD forms, filters, and live inventory table."""
+    render_page_header(
+        "Medicine Inventory Management",
+        f"Record deliveries, daily dispensing, or verified audits ({selected_hospital}).",
+    )
     render_data_transparency_notice()
 
     st.markdown("### Update Medicine Stock (Live Input)")
@@ -66,6 +70,7 @@ def render_inventory_view(
                         batch_number=r_batch,
                         expiry_date=r_expiry.isoformat(),
                     )
+                    st.cache_data.clear()
                     st.success(msg)
                     st.rerun()
                 except ValueError as exc:
@@ -89,6 +94,7 @@ def render_inventory_view(
                         units=int(d_qty),
                         action="dispense",
                     )
+                    st.cache_data.clear()
                     st.success(msg)
                     st.rerun()
                 except ValueError as exc:
@@ -114,6 +120,7 @@ def render_inventory_view(
                         new_stock=int(a_stock),
                         reorder_level=int(a_reorder),
                     )
+                    st.cache_data.clear()
                     st.success(msg)
                     st.rerun()
                 except ValueError as exc:
@@ -146,8 +153,8 @@ def render_inventory_view(
     if search_term.strip():
         q = search_term.strip().lower()
         filtered = filtered[
-            filtered["medicine_name"].str.lower().str.contains(q)
-            | filtered["batch_number"].str.lower().str.contains(q)
+            filtered["medicine_name"].astype(str).str.lower().str.contains(q, regex=False, na=False)
+            | filtered["batch_number"].astype(str).str.lower().str.contains(q, regex=False, na=False)
         ]
 
     cols = [

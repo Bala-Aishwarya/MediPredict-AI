@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.redistribution import execute_redistribution_transfer
-from views.ui_helpers import render_data_transparency_notice
+from views.ui_helpers import esc, render_data_transparency_notice, render_page_header
 
 
 def render_redistribution_view(
@@ -15,8 +15,13 @@ def render_redistribution_view(
     hospitals_df: pd.DataFrame,
     suggestions_df: pd.DataFrame,
     transfers_df: pd.DataFrame,
+    simulation_active: bool = False,
 ) -> None:
     """Render regional transfer suggestions, network flow chart, and approval controls."""
+    render_page_header(
+        "Inter-Hospital Redistribution Network",
+        "Bridge urgent shortages using nearby surplus inventory while protecting donor safety buffers.",
+    )
     render_data_transparency_notice()
 
     st.markdown("### Regional Redistribution Flow Network")
@@ -38,58 +43,81 @@ def render_redistribution_view(
 
     # Draw recommended transfer corridors
     if not suggestions_df.empty:
-        for _, tr in suggestions_df.iterrows():
+        for i, (_, tr) in enumerate(suggestions_df.iterrows()):
             fig_net.add_trace(
                 go.Scatter(
                     x=[tr["from_lon"], tr["to_lon"]],
                     y=[tr["from_lat"], tr["to_lat"]],
                     mode="lines",
-                    line=dict(width=2, color="#0284C7", dash="dot"),
+                    line=dict(width=2, color="#0369A1", dash="dot"),
                     hoverinfo="text",
                     text=(
                         f"{tr['medicine_name']}: {tr['recommended_transfer_qty']} {tr['unit']}<br>"
                         f"{tr['from_hospital_name']} -> {tr['to_hospital_name']} ({tr['distance_km']} km)"
                     ),
-                    showlegend=False,
+                    name="Recommended Transfer Route",
+                    legendgroup="route",
+                    showlegend=(i == 0),
                 )
             )
 
-    node_colors = [
-        "#D92D20" if c > 0 else ("#F79009" if w > 0 else "#12B76A")
-        for c, w in zip(map_df["critical_count"], map_df["warning_count"])
+    def _risk_tier(row: pd.Series) -> str:
+        if row["critical_count"] > 0:
+            return "Critical Facility"
+        if row["warning_count"] > 0:
+            return "Warning Facility"
+        return "Healthy Facility"
+
+    map_df["risk_tier"] = map_df.apply(_risk_tier, axis=1)
+    tier_styles = [
+        ("Critical Facility", "#B42318", "triangle-up"),
+        ("Warning Facility", "#B54708", "diamond"),
+        ("Healthy Facility", "#067647", "circle"),
     ]
-    fig_net.add_trace(
-        go.Scatter(
-            x=map_df["longitude"],
-            y=map_df["latitude"],
-            mode="markers+text",
-            text=map_df["hospital_name"],
-            textposition="top center",
-            marker=dict(
-                size=(map_df["bed_capacity"] / 12).clip(lower=14, upper=34),
-                color=node_colors,
-                line=dict(width=2, color="#FFFFFF"),
-            ),
-            hovertext=[
-                f"{r['hospital_name']} ({r['tier']})<br>"
-                f"Beds: {r['bed_capacity']} | Critical: {r['critical_count']} | Warning: {r['warning_count']}"
-                for _, r in map_df.iterrows()
-            ],
-            hoverinfo="text",
-            name="Hospitals",
-            showlegend=False,
+    for tier_name, color_hex, symbol_name in tier_styles:
+        sub = map_df[map_df["risk_tier"] == tier_name]
+        if sub.empty:
+            continue
+        fig_net.add_trace(
+            go.Scatter(
+                x=sub["longitude"],
+                y=sub["latitude"],
+                mode="markers+text",
+                text=sub["hospital_name"],
+                textposition="top center",
+                marker=dict(
+                    size=(sub["bed_capacity"] / 12).clip(lower=14, upper=34),
+                    color=color_hex,
+                    symbol=symbol_name,
+                    line=dict(width=2, color="#FFFFFF"),
+                ),
+                hovertext=[
+                    f"{r['hospital_name']} ({r['tier']})<br>"
+                    f"Status: {tier_name}<br>"
+                    f"Beds: {r['bed_capacity']} | Critical: {r['critical_count']} | Warning: {r['warning_count']}"
+                    for _, r in sub.iterrows()
+                ],
+                hoverinfo="text",
+                name=tier_name,
+            )
         )
-    )
+
     fig_net.update_layout(
-        title="Hospital Network & Surplus-to-Deficit Transfer Routes (Red = Critical, Amber = Warning, Green = Healthy)",
-        xaxis_title="Longitude",
-        yaxis_title="Latitude",
-        height=390,
-        margin=dict(l=10, r=10, t=40, b=10),
+        title="Regional Hospital Network & Surplus-to-Deficit Transfer Routes",
+        xaxis_title="Longitude (degrees East)",
+        yaxis_title="Latitude (degrees North)",
+        height=410,
+        margin=dict(l=10, r=10, t=45, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        font=dict(size=12),
     )
     st.plotly_chart(fig_net, width="stretch")
 
     st.markdown(f"### Recommended Medicine Redistributions ({len(suggestions_df)})")
+    if simulation_active:
+        st.warning(
+            "What-If Stress Simulation is currently active. Reset the sidebar sliders to 0 before executing live inventory transfers."
+        )
     if suggestions_df.empty:
         st.info("No eligible surplus-to-deficit redistribution pairs currently needed.")
     else:
@@ -99,14 +127,15 @@ def render_redistribution_view(
                 st.markdown(
                     f"""
                     <div class="mp-explain-box">
-                        <strong>{row['medicine_name']} ({row['criticality']})</strong>:
-                        Move <strong>{row['recommended_transfer_qty']} {row['unit']}</strong>
-                        from <strong>{row['from_hospital_name']}</strong>
-                        to <strong>{row['to_hospital_name']}</strong>
+                        <strong>{esc(row['medicine_name'])} ({esc(row['criticality'])})</strong>:
+                        Move <strong>{esc(row['recommended_transfer_qty'])} {esc(row['unit'])}</strong>
+                        from <strong>{esc(row['from_hospital_name'])}</strong>
+                        to <strong>{esc(row['to_hospital_name'])}</strong>
                         <div style="font-size:0.84rem; color:#475467; margin-top:0.25rem;">
-                            Distance: {row['distance_km']} km (~{row['est_transit_hours']} hrs) &nbsp;|&nbsp;
-                            Recipient days left: {row['recipient_days_remaining']} d (+{row['recipient_days_gained']} d gained) &nbsp;|&nbsp;
-                            Donor post-transfer cover: {row['donor_post_transfer_days']} d
+                            Urgency: {esc(row['shortage_urgency'])} &nbsp;|&nbsp;
+                            Distance: {esc(row['distance_km'])} km (~{esc(row['est_transit_hours'])} hrs) &nbsp;|&nbsp;
+                            Recipient days left: {esc(row['recipient_days_remaining'])} d (+{esc(row['recipient_days_gained'])} d gained) &nbsp;|&nbsp;
+                            Donor safety floor: {esc(row['donor_safety_floor_units'])} {esc(row['unit'])} (post-transfer cover: {esc(row['donor_post_transfer_days'])} d)
                         </div>
                     </div>
                     """,
@@ -115,10 +144,12 @@ def render_redistribution_view(
             with c2:
                 st.write("")
                 if st.button(
-                    "Approve Transfer",
+                    f"Approve {row['medicine_name']} -> {row['to_hospital_name']}",
                     key=f"approve_tr_{idx}_{row['from_hospital_id']}_{row['to_hospital_id']}_{row['medicine_id']}",
                     type="primary",
                     width="stretch",
+                    disabled=simulation_active,
+                    help=f"Transfer {row['recommended_transfer_qty']} {row['unit']} from {row['from_hospital_name']} to {row['to_hospital_name']}.",
                 ):
                     try:
                         _, msg = execute_redistribution_transfer(
@@ -127,7 +158,9 @@ def render_redistribution_view(
                             medicine_id=row["medicine_id"],
                             quantity=int(row["recommended_transfer_qty"]),
                             distance_km=float(row["distance_km"]),
+                            donor_min_safe_units=int(row["donor_safety_floor_units"]),
                         )
+                        st.cache_data.clear()
                         st.success(msg)
                         st.rerun()
                     except ValueError as exc:

@@ -58,16 +58,16 @@ DEFAULT_HISTORY_DAYS = 180
 TEST_SPLIT_DAYS = 28
 RANDOM_STATE = 42
 
-# Healthcare UI palette (status & criticality)
+# Healthcare UI palette (WCAG AA contrast with white text >= 4.5:1)
 STATUS_COLORS = {
-    "Critical": "#D92D20",
-    "Warning": "#F79009",
-    "Optimal": "#12B76A",
-    "Overstock": "#2E90FA",
+    "Critical": "#B42318",
+    "Warning": "#B54708",
+    "Optimal": "#067647",
+    "Overstock": "#175CD3",
 }
 
 CRITICALITY_COLORS = {
-    "Life-Saving": "#B42318",
+    "Life-Saving": "#912018",
     "Essential": "#175CD3",
-    "Supportive": "#475467",
+    "Supportive": "#344054",
 }

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import os
+import time
 from typing import Any, Dict, List, Tuple
 
 import joblib
@@ -173,7 +175,16 @@ def train_and_evaluate_model(
 
     if save_artifact:
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        joblib.dump(artifact, MODEL_ARTIFACT_PATH)
+        tmp_path = MODEL_ARTIFACT_PATH.with_suffix(".joblib.tmp")
+        joblib.dump(artifact, tmp_path)
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, MODEL_ARTIFACT_PATH)
+                break
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
 
     return artifact
 
@@ -271,10 +282,30 @@ def _build_stockout_explanation(
     trend_pct: float,
     days_remaining: float,
     lead_time: int,
+    lead_time_demand: float,
     outbreak_index: float,
-) -> str:
-    """Create a transparent, human-readable explanation of why a stockout risk exists."""
+    demand_surge_pct: float = 0.0,
+    extra_lead_time_days: int = 0,
+) -> Tuple[List[str], str]:
+    """Create structured risk drivers and a transparent explanation of stockout risk."""
+    drivers: List[str] = []
     trend_dir = "rising" if trend_pct > 5 else ("declining" if trend_pct < -5 else "steady")
+
+    if current_stock <= 0:
+        drivers.append("Zero Current Stock")
+    if days_remaining <= lead_time:
+        drivers.append("Depletes Before Delivery")
+    if trend_pct >= 10.0:
+        drivers.append(f"Demand Surge ({trend_pct:+.1f}%)")
+    if outbreak_index >= 0.30:
+        drivers.append("Active Outbreak Signal")
+    if criticality == "Life-Saving":
+        drivers.append("Life-Saving Priority")
+    if demand_surge_pct > 0 or extra_lead_time_days > 0:
+        drivers.append("What-If Stress Scenario")
+    if not drivers:
+        drivers.append("Normal Consumption")
+
     parts = [
         f"Current stock ({int(current_stock)} {unit}) covers ~{days_remaining:.1f} days "
         f"at ML-predicted demand of {predicted_daily:.1f} {unit}/day "
@@ -282,16 +313,19 @@ def _build_stockout_explanation(
     ]
     if days_remaining <= lead_time:
         parts.append(
-            f"Projected depletion precedes the {lead_time}-day supplier lead time."
+            f"Projected depletion precedes the {lead_time}-day supplier lead time "
+            f"(lead-time demand: ~{lead_time_demand:.0f} {unit})."
         )
     else:
-        parts.append(f"Supplier lead time is {lead_time} days.")
+        parts.append(
+            f"Supplier lead time is {lead_time} days (lead-time demand: ~{lead_time_demand:.0f} {unit})."
+        )
 
     if outbreak_index >= 0.3:
         parts.append(f"Active regional surge signal detected (outbreak index {outbreak_index:.2f}).")
     if criticality == "Life-Saving":
         parts.append(f"Prioritized as a {criticality} medicine ({medicine_name}).")
-    return " ".join(parts)
+    return drivers, " ".join(parts)
 
 
 def predict_stockouts(
@@ -391,6 +425,7 @@ def predict_stockouts(
             pair_histories[idx].append(float(step_preds[idx]))
 
     results = []
+    approx_mae = float(artifact.get("ml_metrics", {}).get("mae", 0.0))
     for idx, row in merged.iterrows():
         pair_fc = ml_forecasts[idx]
         stock = float(row["current_stock"])
@@ -418,10 +453,16 @@ def predict_stockouts(
         will_stockout_14d = days_remaining <= horizon_days
         trend_pct = ((predicted_daily_avg - prior_14) / max(0.5, prior_14)) * 100.0
         effective_lead_time = int(row["lead_time_days"]) + int(extra_lead_time_days)
+        if effective_lead_time <= horizon_days:
+            lead_time_demand = float(np.sum(pair_fc[:effective_lead_time]))
+        else:
+            lead_time_demand = float(np.sum(pair_fc)) + (
+                (effective_lead_time - horizon_days) * predicted_daily_avg
+            )
         stockout_before_delivery = days_remaining <= effective_lead_time
         crit = row["criticality"]
 
-        explanation = _build_stockout_explanation(
+        risk_drivers, explanation = _build_stockout_explanation(
             medicine_name=row["medicine_name"],
             criticality=crit,
             current_stock=stock,
@@ -431,7 +472,10 @@ def predict_stockouts(
             trend_pct=trend_pct,
             days_remaining=days_remaining,
             lead_time=effective_lead_time,
+            lead_time_demand=lead_time_demand,
             outbreak_index=pair_outbreaks[idx],
+            demand_surge_pct=demand_surge_pct,
+            extra_lead_time_days=extra_lead_time_days,
         )
 
         results.append(
@@ -455,8 +499,10 @@ def predict_stockouts(
                 "last_updated": row["last_updated"],
                 "inventory_data_source": row["data_source"],
                 "lead_time_days": effective_lead_time,
+                "lead_time_demand": round(lead_time_demand, 1),
                 "prior_14d_avg_demand": round(prior_14, 2),
                 "predicted_daily_demand": round(predicted_daily_avg, 2),
+                "approx_daily_error_mae": round(approx_mae, 2),
                 "baseline_daily_demand": round(baseline_daily_avg, 2),
                 "predicted_14d_demand": round(predicted_14d_total, 1),
                 "demand_trend_pct": round(trend_pct, 1),
@@ -466,6 +512,8 @@ def predict_stockouts(
                 "will_stockout_14d": bool(will_stockout_14d),
                 "stockout_before_delivery": bool(stockout_before_delivery),
                 "forecast_data_source": DATA_SOURCE_LABELS["predicted"],
+                "risk_drivers": risk_drivers,
+                "risk_drivers_summary": ", ".join(risk_drivers),
                 "explanation": explanation,
             }
         )

@@ -9,8 +9,10 @@ import streamlit as st
 from src.config import STATUS_COLORS
 from views.ui_helpers import (
     criticality_badge_html,
+    esc,
     render_data_transparency_notice,
     render_kpi_card,
+    render_page_header,
     status_badge_html,
 )
 
@@ -21,6 +23,10 @@ def render_dashboard(
     selected_hospital: str,
 ) -> None:
     """Render the main executive dashboard."""
+    render_page_header(
+        "Executive Dashboard",
+        f"Network stockout overview and critical medicine watchlist ({selected_hospital}).",
+    )
     render_data_transparency_notice()
 
     view_df = (
@@ -79,6 +85,9 @@ def render_dashboard(
         )
 
     st.markdown("### Hospital-by-Medicine Days-of-Cover Matrix")
+    st.caption(
+        "Estimated days of stock remaining per hospital and medicine based on ML daily demand forecasts. Hover or inspect cells for exact days remaining."
+    )
     pivot_days = enriched_df.pivot(
         index="hospital_name",
         columns="medicine_name",
@@ -89,20 +98,24 @@ def render_dashboard(
         text_auto=".1f",
         aspect="auto",
         color_continuous_scale=[
-            [0.0, "#D92D20"],
-            [0.25, "#F79009"],
-            [0.55, "#12B76A"],
-            [1.0, "#2E90FA"],
+            [0.0, "#B42318"],
+            [0.25, "#D97706"],
+            [0.55, "#067647"],
+            [1.0, "#175CD3"],
         ],
         zmin=0,
         zmax=35,
-        labels={"color": "Est. Days Remaining"},
+        labels={"color": "Est. Days Left", "x": "Medicine", "y": "Hospital"},
+    )
+    fig_heat.update_traces(
+        hovertemplate="Hospital: %{y}<br>Medicine: %{x}<br>Estimated Days Remaining: %{z:.1f} days<extra></extra>"
     )
     fig_heat.update_layout(
-        height=340,
+        height=360,
         margin=dict(l=10, r=10, t=20, b=10),
-        xaxis_title="",
-        yaxis_title="",
+        xaxis_title="Medicine",
+        yaxis_title="Hospital Facility",
+        font=dict(size=12),
     )
     st.plotly_chart(fig_heat, width="stretch")
 
@@ -124,11 +137,16 @@ def render_dashboard(
             color="Status",
             color_discrete_map=STATUS_COLORS,
             text="Count",
+            labels={"Status": "Risk Tier", "Count": "Number of Items"},
         )
+        fig_bar.update_traces(textposition="outside", cliponaxis=False)
         fig_bar.update_layout(
-            height=300,
+            height=310,
             showlegend=False,
-            margin=dict(l=10, r=10, t=15, b=10),
+            xaxis_title="Stock Health Tier",
+            yaxis_title="Number of Medicine-Hospital Pairs",
+            margin=dict(l=10, r=10, t=20, b=10),
+            font=dict(size=12),
         )
         st.plotly_chart(fig_bar, width="stretch")
 
@@ -143,16 +161,16 @@ def render_dashboard(
                     f"""
                     <div class="mp-explain-box">
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                            <strong>{row['medicine_name']} — {row['hospital_name']}</strong>
+                            <strong>{esc(row['medicine_name'])} — {esc(row['hospital_name'])}</strong>
                             <div>{criticality_badge_html(row['criticality'])} {status_badge_html(row['status'])}</div>
                         </div>
                         <div style="font-size:0.86rem; color:#334155; margin-top:0.35rem;">
-                            <strong>Stock:</strong> {row['current_stock']} {row['unit']} &nbsp;|&nbsp;
-                            <strong>Est. Cover:</strong> {row['estimated_days_remaining']} days &nbsp;|&nbsp;
-                            <strong>Stockout Date:</strong> {row['predicted_stockout_date']}
+                            <strong>Stock:</strong> {esc(row['current_stock'])} {esc(row['unit'])} &nbsp;|&nbsp;
+                            <strong>Est. Cover:</strong> {esc(row['estimated_days_remaining'])} days &nbsp;|&nbsp;
+                            <strong>Stockout Date:</strong> {esc(row['predicted_stockout_date'])}
                         </div>
                         <div style="font-size:0.82rem; color:#475467; margin-top:0.25rem;">
-                            {row['explanation']}
+                            {esc(row['explanation'])}
                         </div>
                     </div>
                     """,
